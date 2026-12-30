@@ -1,16 +1,9 @@
-
+# Copy to .github/workflows/build-hrms-image.yml on the kdmc-release branch of VISYNC-PVT-LTD/Frappe-ERP.
+# Runs only when started by hand. See docs/architecture/coolify-deployment-guide.md, Part B.
 name: Build and Publish VISYNC ERP Image
 
 on:
   workflow_dispatch:
-
-  push:
-    branches:
-      - main
-    paths:
-      - apps.json
-      - images/**
-      - .github/workflows/build-hrms-image.yml
 
 permissions:
   contents: read
@@ -19,6 +12,10 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ghcr.io/visync-pvt-ltd/frappe-erp
+  # Change these three for each release. Never reuse an image tag.
+  KDMC_VERSION: v0.1.0
+  FRAPPE_VERSION: v16.60.2 # must match the version running in production
+  IMAGE_TAG: v16.60.0-hrms-kdmc-0.1.0
 
 jobs:
   build:
@@ -38,21 +35,43 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and publish ERPNext + HRMS
+      # bench prints and logs every clone command, and its log ends up in the image. So the app URL carries no
+      # token: git reads it from a secret file that exists only while bench clones the apps.
+      - name: Add the private KDMC app
+        env:
+          KDMC_REPO_TOKEN: ${{ secrets.KDMC_REPO_TOKEN }}
+        run: |
+          test -n "$KDMC_REPO_TOKEN" || { echo "Secret KDMC_REPO_TOKEN is missing"; exit 1; }
+          basic=$(printf 'x-access-token:%s' "$KDMC_REPO_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          printf '[http "https://github.com/VISYNC-PVT-LTD/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$basic" \
+            > "$RUNNER_TEMP/gitconfig"
+          jq --arg branch "$KDMC_VERSION" \
+             '. + [{url: "https://github.com/VISYNC-PVT-LTD/Medical-Inventory", branch: $branch}]' \
+             apps.json > "$RUNNER_TEMP/apps.json"
+          sed 's#^RUN --mount=type=secret,id=apps_json,#RUN --mount=type=secret,id=gitconfig,target=/etc/gitconfig,mode=0444 --mount=type=secret,id=apps_json,#' \
+             images/layered/Containerfile > "$RUNNER_TEMP/Containerfile"
+          grep -q 'id=gitconfig' "$RUNNER_TEMP/Containerfile" || { echo "Containerfile has changed: update this step"; exit 1; }
+
+      - name: Build and publish ERPNext + HRMS + KDMC
         uses: docker/build-push-action@v7
+        env:
+          # The build record is a public artifact, and secrets are not masked inside it.
+          DOCKER_BUILD_RECORD_UPLOAD: false
+          DOCKER_BUILD_SUMMARY: false
         with:
           context: .
-          file: ./images/layered/Containerfile
+          file: ${{ runner.temp }}/Containerfile
           push: true
 
           tags: |
-            ghcr.io/visync-pvt-ltd/frappe-erp:v16.60.0-hrms
-            ghcr.io/visync-pvt-ltd/frappe-erp:${{ github.sha }}
+            ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
 
           build-args: |
             FRAPPE_PATH=https://github.com/frappe/frappe
-            FRAPPE_BRANCH=version-16
-            CACHE_BUST=${{ github.sha }}
+            FRAPPE_BRANCH=${{ env.FRAPPE_VERSION }}
+            CACHE_BUST=${{ github.run_id }}
 
           secret-files: |
-            apps_json=./apps.json
+            apps_json=${{ runner.temp }}/apps.json
+            gitconfig=${{ runner.temp }}/gitconfig
