@@ -13,9 +13,9 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ghcr.io/visync-pvt-ltd/frappe-erp
   # Change these three for each release. Never reuse an image tag.
-  KDMC_VERSION: v0.1.1
+  KDMC_VERSION: v0.1.2
   FRAPPE_VERSION: v16.60.2 # must match the version running in production
-  IMAGE_TAG: v16.60.0-hrms-kdmc-0.1.1
+  IMAGE_TAG: v16.60.0-hrms-kdmc-0.1.2
 
 jobs:
   build:
